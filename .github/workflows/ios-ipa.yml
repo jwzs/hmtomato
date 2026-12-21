@@ -29,7 +29,7 @@ jobs:
     runs-on: ${{ inputs.macos_runner || 'macos-26-intel' }}
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Show host and device SDK
         run: |
@@ -65,12 +65,18 @@ jobs:
 
       - name: Verify the built app bundle
         run: |
+          set -euo pipefail
+          fail() { echo "::error::$*" >&2; exit 1; }
           APP=build/ios/iphoneos/Runner.app
-          test -d "$APP"
           PLIST="$APP/Info.plist"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$PLIST")" = iPhoneOS
-          for binary in Runner Frameworks/App.framework/App Frameworks/Flutter.framework/Flutter; do
-            xcrun lipo -verify_arch arm64 "$APP/$binary"
+          test -s "$PLIST" || fail "Missing $PLIST"
+          platform="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$PLIST")" || fail "Cannot read supported platform from $PLIST"
+          test "$platform" = iPhoneOS || fail "Expected iPhoneOS, got $platform"
+          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$PLIST")" || fail "Missing CFBundleExecutable in $PLIST"
+          for binary in "$executable" Frameworks/App.framework/App Frameworks/Flutter.framework/Flutter; do
+            test -s "$APP/$binary" || fail "Missing or empty $APP/$binary"
+            # -verify_arch consumes all following arguments as architecture names.
+            xcrun lipo "$APP/$binary" -verify_arch arm64 || fail "Cannot verify arm64 in $APP/$binary"
           done
           echo "bundle id : $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PLIST")"
           echo "version   : $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST") ($( /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST"))"
@@ -91,7 +97,7 @@ jobs:
           echo "IPA_NAME=HuoyiJuhe-${VER}-unsigned.ipa" >> "$GITHUB_ENV"
 
       - name: Upload the unsigned IPA
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: ios-ipa-unsigned-${{ github.sha }}
           path: ${{ env.IPA_NAME }}
