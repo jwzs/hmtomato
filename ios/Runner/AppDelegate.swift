@@ -15,6 +15,10 @@ import WebKit
     IosFilesBridge.register(messenger: messenger)
     SystemTtsBridge.register(messenger: messenger)
     AudioSessionBridge.register(messenger: messenger)
+    IosScreenBridge.register(messenger: messenger)
+    IosPyBridge.register(messenger: messenger)
+    IosCfFetchBridge.register(messenger: messenger)
+    IosQuickJSBridge.register(messenger: messenger)
   }
 }
 
@@ -606,6 +610,11 @@ final class AudioSessionBridge: NSObject {
           configureSession(args["mode"] as? String ?? "audio")
           activateSession()
         }
+        result(nil)
+      case "ensurePlayback":
+        let args = call.arguments as? [String: Any] ?? [:]
+        configureSession(args["mode"] as? String ?? "video")
+        activateSession()
         result(nil)
       case "setPlaying":
         if let args = call.arguments as? [String: Any], matches(args),

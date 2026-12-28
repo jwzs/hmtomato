@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../services/desktop_platform.dart' show nativeVideoSurface;
 import '../services/file_text_picker.dart';
 import '../services/live_api.dart';
 import '../services/live_catchup.dart';
@@ -2116,9 +2117,9 @@ class _LivePageState extends State<LivePage> {
                 aspectRatio: player!.displayAspectRatio,
                 child: RotatedBox(
                   quarterTurns: player.videoRotationCorrection ~/ 90,
-                  child: Texture(
+                  child: nativeVideoSurface(
+                    texture,
                     key: const ValueKey('live-info-preview-texture'),
-                    textureId: texture,
                   ),
                 ),
               ),

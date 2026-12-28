@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
 
+import '../services/desktop_platform.dart' show nativeVideoSurface;
 import '../services/long_press_seek.dart';
 import '../services/native_player.dart' show NativePlayer;
 import '../services/pip_window.dart';
@@ -680,7 +681,7 @@ class _ActressInlinePlayerState extends State<ActressInlinePlayer>
         fit: StackFit.expand,
         children: [
           if (textureId != null)
-            Texture(textureId: textureId)
+            nativeVideoSurface(textureId)
           else if (widget.poster.isNotEmpty)
             Image.network(
               widget.poster,

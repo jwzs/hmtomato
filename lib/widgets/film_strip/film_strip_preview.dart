@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../../services/desktop_platform.dart' show nativeVideoSurface;
 import '../../services/film_strip_preview_preferences.dart';
 import '../../services/native_player.dart';
 import '../../services/preview_player_budget.dart';
@@ -507,7 +508,7 @@ class _FilmStripPreviewState extends State<FilmStripPreview>
                           child: SizedBox(
                             width: 160,
                             height: 90,
-                            child: Texture(textureId: textureId),
+                            child: nativeVideoSurface(textureId),
                           ),
                         ),
                       ),

@@ -12,6 +12,7 @@ import 'widgets/grouped_bottom_nav_bar.dart';
 import 'widgets/reader/reader_material_localizations.dart';
 import 'services/native_player.dart';
 import 'services/desktop_platform.dart';
+import 'services/ios_platform.dart';
 import 'services/drama_detail_cache.dart';
 import 'services/drama_site_content.dart';
 import 'services/midnight_gate.dart';
@@ -202,6 +203,7 @@ Future<void> _bootSequence() async {
 /// 这些都不决定界面能不能起来，所以失败只记日志（见 [main]）。
 Future<void> _prepareRuntime() async {
   if (isWindowsDesktop) await DesktopPlatform.instance.initialize();
+  if (isIosPlatform) await IosPlatform.instance.initialize();
   // 应用内日志：接管 debugPrint 与 FlutterError.onError，未处理异步异常由
   // [main] 的 runZonedGuarded 捕获；文件持久化异步开启，失败只退回内存模式。
   AppLog.instance.install();
@@ -445,19 +447,21 @@ Future<void> _initializeLocalData() async {
   // jar校验延后错峰（2026-12-18卡死定根）：zakatv.jar 8.4MB
   // 解密+MD5与装库同抢首帧。首屏可交互后6秒再验、两jar错开，
   // 用户先点jar站时取流链自己按需装，不等校验。
-  unawaited(() async {
-    await Future<void>.delayed(const Duration(seconds: 6));
-    await JarBridge.verifyBuiltinJar(
-      assetPath: zakatvJarAsset,
-      configId: zakatvJarId,
-      md5: zakatvJarMd5,
-    );
-    await JarBridge.verifyBuiltinJar(
-      assetPath: youtubeJarAsset,
-      configId: youtubeJarId,
-      md5: youtubeJarMd5,
-    );
-  }());
+  if (JarBridge.supported) {
+    unawaited(() async {
+      await Future<void>.delayed(const Duration(seconds: 6));
+      await JarBridge.verifyBuiltinJar(
+        assetPath: zakatvJarAsset,
+        configId: zakatvJarId,
+        md5: zakatvJarMd5,
+      );
+      await JarBridge.verifyBuiltinJar(
+        assetPath: youtubeJarAsset,
+        configId: youtubeJarId,
+        md5: youtubeJarMd5,
+      );
+    }());
+  }
   // （内置导入站的 ensureBuiltinImportedSites 启动调用同样已解除，
   // 见上方站点库对账说明。）
   // 插件系统接线（用户 2026-11-26 令）：试加载走 QuickJS 运行时

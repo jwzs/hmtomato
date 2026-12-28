@@ -237,7 +237,7 @@ class MarketPluginEntry {
     if (isIdj) return true;
     return switch (fxpKind) {
       'py' => const {'影视', '听书', '短剧', '小说', '漫画'}.contains(category),
-      'jar' => true,
+      'jar' => !Platform.isIOS,
       // 海阔规则包：载荷进海阔仓库，站表零回落同路。
       'hiker' => true,
       // 直播包：liveM3u/livePlatform 行登记进直播订阅（2026-12-13
@@ -253,6 +253,7 @@ class MarketPluginEntry {
   String get unsupportedReason {
     if (installable) return '';
     return switch (fxpKind) {
+      'jar' => 'iOS 不支持运行 Android Jar 插件',
       'module' => '这是模块包（演员库/海阔），本版没有对应页面',
       'idj' => '包里是 JS 载荷，本版暂不支持随包 JS 插件',
       _ => switch (category) {

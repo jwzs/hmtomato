@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:archive/archive.dart';
+import 'package:enough_convert/enough_convert.dart';
 import 'package:ffi/ffi.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
@@ -23,6 +24,23 @@ import 'platform_channel.dart';
 
 bool get isWindowsDesktop =>
     !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+
+bool get isIosPlatform =>
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
+/// Windows 与 iOS 均通过进程内 `media_kit` 承载 `fqapp/native_player`，
+/// 视频渲染面必须走 `media_kit_video` 的 `Video` 控件而非 Android `Texture`。
+bool get usesInProcessVideoSurface => isWindowsDesktop || isIosPlatform;
+
+/// 统一视频渲染面：Android 走原生 `Texture(textureId: ...)`，
+/// Windows 与 iOS 走进程内 `media_kit` 的 `Video(controller: ...)`。
+Widget nativeVideoSurface(
+  int textureId, {
+  Key? key,
+  FilterQuality filterQuality = FilterQuality.low,
+}) => usesInProcessVideoSurface
+    ? DesktopPlatform.instance.videoSurface(textureId, key: key)
+    : Texture(key: key, textureId: textureId, filterQuality: filterQuality);
 
 /// On Windows an inactive window is still visible; it simply lacks input focus.
 /// Only hidden/paused/detached windows should defer foreground video playback.
@@ -110,16 +128,89 @@ class DesktopPlatform with WindowListener {
 
   Widget videoSurface(int id, {Key? key}) {
     final host = _players[id];
-    return host == null
+    final controller = host?.video;
+    return controller == null
         ? const SizedBox.expand()
         : Video(
             key: key,
-            controller: host.video,
+            controller: controller,
             controls: NoVideoControls,
             fit: BoxFit.fill,
             pauseUponEnteringBackgroundMode: false,
             resumeUponEnteringForegroundMode: false,
           );
+  }
+
+  /// 供 `DesktopPlatform` 与 `IosPlatform` 共用的进程内 `fqapp/native_player` 调度。
+  Future<dynamic> handleNativePlayer(
+    String method,
+    Map args, {
+    Future<void> Function(bool on)? onKeepScreenOn,
+    Future<void> Function(String mode)? onAudioSessionPrepare,
+  }) async {
+    switch (method) {
+      case 'create':
+        final audioOnly = args['audioOnly'] == true;
+        if (onAudioSessionPrepare != null) {
+          unawaited(onAudioSessionPrepare(audioOnly ? 'audio' : 'video'));
+        }
+        final id = _nextId++;
+        final host = _DesktopPlayer(
+          id,
+          (event) => _emit('fqapp/native_player/events', event),
+          audioOnly: audioOnly,
+        );
+        _players[id] = host;
+        final startMs = (args['startPositionMs'] as num?)?.toInt();
+        final subtitles = args['subtitles'] is List
+            ? (args['subtitles'] as List)
+            : const <dynamic>[];
+        unawaited(
+          host.open(
+            args['cdnUrl'] as String,
+            args['keyHex'] as String? ?? '',
+            startMs: startMs,
+            subtitles: subtitles,
+          ),
+        );
+        return {'playerId': id};
+      case 'setKeepScreenOn':
+        final on = args['on'] == true;
+        if (onKeepScreenOn != null) {
+          await onKeepScreenOn(on);
+        } else {
+          _playerAwake = on;
+          _updateAwake();
+        }
+        return null;
+      case 'startListenForeground':
+      case 'stopListenForeground':
+      case 'showAudioCapsule':
+      case 'hideAudioCapsule':
+      case 'updateAudioCapsule':
+      case 'setScreenBrightness':
+      case 'resetScreenBrightness':
+      case 'setMediaVolume':
+        return null;
+      case 'gestureLevels':
+        return null;
+      case 'setVolumeGain':
+        return false;
+    }
+    final id = (args['id'] as num?)?.toInt();
+    final host = _players[id];
+    if (method == 'dispose') {
+      _players.remove(id);
+      await host?.dispose();
+      return null;
+    }
+    if (host == null) {
+      throw PlatformException(code: 'player_closed', message: '播放器已关闭');
+    }
+    if (method == 'play' && onAudioSessionPrepare != null) {
+      unawaited(onAudioSessionPrepare(host.audioOnly ? 'audio' : 'video'));
+    }
+    return host.command(method, args);
   }
 
   Future<void> setFullscreen(bool value) async {
@@ -167,41 +258,7 @@ class DesktopPlatform with WindowListener {
     final args = arguments is Map ? arguments : const <dynamic, dynamic>{};
     switch (channel) {
       case 'fqapp/native_player':
-        if (method == 'create') {
-          final id = _nextId++;
-          final host = _DesktopPlayer(
-            id,
-            (event) => _emit('fqapp/native_player/events', event),
-          );
-          _players[id] = host;
-          unawaited(
-            host.open(args['cdnUrl'] as String, args['keyHex'] as String),
-          );
-          return {'playerId': id};
-        }
-        if (method == 'setKeepScreenOn') {
-          _playerAwake = args['on'] == true;
-          _updateAwake();
-          return null;
-        }
-        if (method == 'startListenForeground') {
-          return null;
-        }
-        if (method == 'stopListenForeground') {
-              return null;
-        }
-        final id = (args['id'] as num?)?.toInt();
-        final host = _players[id];
-        if (method == 'dispose') {
-          _players.remove(id);
-          await host?.dispose();
-          return null;
-        }
-        if (host == null) {
-          throw PlatformException(code: 'player_closed', message: '播放器已关闭');
-        }
-        await host.command(method, args);
-        return null;
+        return handleNativePlayer(method, args);
       case 'fqapp/library_backup':
         return _backup(method, args);
       case 'fqapp/local_books':
@@ -354,6 +411,7 @@ class DesktopPlatform with WindowListener {
     'systemBrightness': 1.0,
   };
   void _updateAwake() {
+    if (!isWindowsDesktop) return;
     final call = DynamicLibrary.open('kernel32.dll')
         .lookupFunction<Uint32 Function(Uint32), int Function(int)>(
           'SetThreadExecutionState',
@@ -492,6 +550,9 @@ String decodeDesktopText(Uint8List bytes) {
   try {
     return utf8.decode(bytes).replaceFirst(RegExp('^\uFEFF'), '');
   } on FormatException {
+    if (!Platform.isWindows) {
+      return const GbkCodec(allowInvalid: true).decode(bytes);
+    }
     final convert = DynamicLibrary.open('kernel32.dll')
         .lookupFunction<
           Int32 Function(
@@ -523,8 +584,10 @@ String decodeDesktopText(Uint8List bytes) {
 }
 
 class _DesktopPlayer {
-  _DesktopPlayer(this.id, this.emit) {
-    video = VideoController(player);
+  _DesktopPlayer(this.id, this.emit, {this.audioOnly = false}) {
+    if (!audioOnly) {
+      video = VideoController(player);
+    }
     void event(String type, dynamic value) {
       if (!disposed) emit({'playerId': id, 'type': type, 'value': value});
     }
@@ -535,30 +598,87 @@ class _DesktopPlayer {
       player.stream.playing.listen((v) {
         AppLog.d('desktop-player', 'id=$id playing=$v');
         event('playing', v);
+        if (v) _maybeEmitFirstFrameFallback();
       }),
       player.stream.buffering.listen((v) => event('buffering', v)),
       player.stream.completed.listen((v) => event('completed', v)),
-      player.stream.width.listen((_) => _size()),
-      player.stream.height.listen((_) => _size()),
-      player.stream.error.listen(
-        (_) => event('error', {'message': '媒体播放失败，请重试或切换清晰度'}),
-      ),
+      player.stream.width.listen((_) {
+        _size();
+        _maybeEmitFirstFrameFallback();
+      }),
+      player.stream.height.listen((_) {
+        _size();
+        _maybeEmitFirstFrameFallback();
+      }),
+      player.stream.subtitle.listen((lines) {
+        final filtered = [
+          for (final line in lines)
+            if (line.trim().isNotEmpty) line.trim(),
+        ];
+        event('cues', filtered);
+      }),
+      player.stream.error.listen((msg) {
+        AppLog.w('desktop-player', 'id=$id stream error: $msg');
+        event('error', {'message': '媒体播放失败，请重试或切换清晰度'});
+      }),
     ]);
-    unawaited(
-      video.waitUntilFirstFrameRendered.then((_) => event('firstFrame', true)),
-    );
+    final controller = video;
+    if (controller != null) {
+      unawaited(
+        controller.waitUntilFirstFrameRendered.then((_) {
+          if (_firstFrameEmitted || disposed) return;
+          _firstFrameEmitted = true;
+          event('firstFrame', true);
+        }),
+      );
+    }
   }
   final int id;
+  final bool audioOnly;
   final void Function(Map<String, dynamic>) emit;
-  final player = Player();
-  late final VideoController video;
+  final player = Player(
+    configuration: const PlayerConfiguration(bufferSize: 32 * 1024 * 1024),
+  );
+  VideoController? video;
   final subscriptions = <StreamSubscription<dynamic>>[];
   final ready = Completer<void>();
   DesktopMedia? media;
   bool disposed = false;
-  Future<void> open(String url, String key) async {
+  bool _firstFrameEmitted = false;
+
+  void _maybeEmitFirstFrameFallback() {
+    if (_firstFrameEmitted || disposed || audioOnly) return;
+    final w = player.state.width ?? 0;
+    final h = player.state.height ?? 0;
+    if (w > 0 && h > 0 && player.state.playing) {
+      _firstFrameEmitted = true;
+      emit({'playerId': id, 'type': 'firstFrame', 'value': true});
+    }
+  }
+
+  Future<void> _configureMpvProperties() async {
+    final platform = player.platform;
+    if (platform is! NativePlayer) return;
+    try {
+      await platform.setProperty('network-timeout', '20');
+      await platform.setProperty('cache', 'yes');
+      await platform.setProperty('tls-verify', 'no');
+      await platform.setProperty(
+        'demuxer-lavf-o',
+        'reconnect=1,reconnect_streamed=1,reconnect_delay_max=5',
+      );
+    } catch (_) {}
+  }
+
+  Future<void> open(
+    String url,
+    String key, {
+    int? startMs,
+    List<dynamic> subtitles = const [],
+  }) async {
     ready.future.ignore();
     try {
+      await _configureMpvProperties();
       var playbackUrl = url;
       if (key.isNotEmpty) {
         final session = await DesktopMedia.open(url, key);
@@ -572,7 +692,32 @@ class _DesktopPlayer {
       // Plain audio/video follows the original URI player contract. Some
       // public audio origins return 200 only and must not require CENC Range I/O.
       if (disposed) return;
-      await player.open(Media(playbackUrl), play: false);
+      await player.open(
+        Media(
+          playbackUrl,
+          start: startMs != null && startMs > 0
+              ? Duration(milliseconds: startMs)
+              : null,
+        ),
+        play: false,
+      );
+      if (subtitles.isNotEmpty && !disposed) {
+        final first = subtitles.first;
+        if (first is Map) {
+          final subUrl = '${first['url'] ?? ''}'.trim();
+          if (subUrl.isNotEmpty) {
+            try {
+              await player.setSubtitleTrack(
+                SubtitleTrack.uri(
+                  subUrl,
+                  title: '${first['label'] ?? ''}',
+                  language: '${first['language'] ?? ''}',
+                ),
+              );
+            } catch (_) {}
+          }
+        }
+      }
       AppLog.d('desktop-player', 'id=$id opened paused');
       if (disposed) return;
       ready.complete();
@@ -600,27 +745,99 @@ class _DesktopPlayer {
     }
   }
 
-  Future<void> command(String method, Map args) async {
+  Future<dynamic> command(String method, Map args) async {
     await ready.future;
-    if (disposed) return;
+    if (disposed) return null;
     AppLog.d('desktop-player', 'id=$id command=$method');
     switch (method) {
       case 'play':
         await player.play();
         emit({'playerId': id, 'type': 'playWhenReady', 'value': true});
+        return null;
       case 'pause':
         await player.pause();
         emit({'playerId': id, 'type': 'playWhenReady', 'value': false});
+        return null;
       case 'seek':
         await player.seek(
           Duration(milliseconds: (args['positionMs'] as num).toInt()),
         );
+        return null;
       case 'setRate':
         await player.setRate((args['rate'] as num).toDouble());
+        return null;
       case 'setVolume':
         await player.setVolume(
           (args['volume'] as num).toDouble().clamp(0, 1) * 100,
         );
+        return null;
+      case 'getTracks':
+        final tracks = player.state.tracks;
+        final current = player.state.track;
+        return {
+          'audio': [
+            for (final t in tracks.audio)
+              if (t.id != 'auto' && t.id != 'no')
+                {
+                  'id': t.id,
+                  'label': t.title ?? t.language ?? t.id,
+                  'language': t.language ?? '',
+                  'selected': current.audio.id == t.id,
+                },
+          ],
+          'video': [
+            for (final t in tracks.video)
+              if (t.id != 'auto' && t.id != 'no')
+                {
+                  'id': t.id,
+                  'label': t.title ?? '${t.w ?? 0}x${t.h ?? 0}',
+                  'width': t.w ?? 0,
+                  'height': t.h ?? 0,
+                  'selected': current.video.id == t.id,
+                },
+          ],
+          'text': [
+            for (final t in tracks.subtitle)
+              if (t.id != 'auto' && t.id != 'no')
+                {
+                  'id': t.id,
+                  'label': t.title ?? t.language ?? t.id,
+                  'language': t.language ?? '',
+                  'selected': current.subtitle.id == t.id,
+                },
+          ],
+        };
+      case 'selectVideoTrack':
+        final trackId = '${args['trackId'] ?? ''}';
+        final match = player.state.tracks.video.where((t) => t.id == trackId);
+        if (match.isNotEmpty) await player.setVideoTrack(match.first);
+        return null;
+      case 'selectAudioTrack':
+        final trackId = '${args['trackId'] ?? ''}';
+        final match = player.state.tracks.audio.where((t) => t.id == trackId);
+        if (match.isNotEmpty) await player.setAudioTrack(match.first);
+        return null;
+      case 'selectSubtitleTrack':
+        final trackId = args['trackId'] as String?;
+        if (trackId == null || trackId.isEmpty) {
+          await player.setSubtitleTrack(SubtitleTrack.no());
+        } else {
+          final match = player.state.tracks.subtitle.where(
+            (t) => t.id == trackId,
+          );
+          if (match.isNotEmpty) await player.setSubtitleTrack(match.first);
+        }
+        return null;
+      case 'getPlaybackInfo':
+        return {
+          'videoFormat': {
+            'width': player.state.width ?? 0,
+            'height': player.state.height ?? 0,
+          },
+          'decoderName': 'libmpv',
+          'speed': player.state.rate,
+          'pitch': 1.0,
+        };
       default:
         throw MissingPluginException(method);
     }

@@ -65,18 +65,23 @@ Map<String, Object> desktopOpenFailure(int playerId, Object error) {
   };
 }
 
+DynamicLibrary _openDesktopCoreLibrary(String? path) {
+  if (Platform.isIOS) return DynamicLibrary.process();
+  return DynamicLibrary.open(path!);
+}
+
 class DesktopMedia {
   DesktopMedia._(this.id, this.url, this.libraryPath);
   final String id;
   final String url;
-  final String libraryPath;
+  final String? libraryPath;
   bool _closed = false;
 
   static Future<DesktopMedia> open(String url, String key) async {
-    final path = desktopCoreLibraryPath();
+    final path = Platform.isIOS ? null : desktopCoreLibraryPath();
     // Metadata probing performs synchronous native I/O, away from the UI isolate.
     final result = await Isolate.run(() {
-      final lib = DynamicLibrary.open(path);
+      final lib = _openDesktopCoreLibrary(path);
       final open = lib.lookupFunction<_OpenNative, _Open>(
         'fq_desktop_media_open',
       );
@@ -113,7 +118,7 @@ class DesktopMedia {
   void close() {
     if (_closed) return;
     _closed = true;
-    final lib = DynamicLibrary.open(libraryPath);
+    final lib = _openDesktopCoreLibrary(libraryPath);
     final close = lib.lookupFunction<_FreeNative, _Free>(
       'fq_desktop_media_close',
     );

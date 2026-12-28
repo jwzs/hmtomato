@@ -40,7 +40,8 @@ class CfFetchBridge {
   @visibleForTesting
   static Future<String?> Function(String url, String headersJson)? debugInvoke;
 
-  static bool get supported => debugInvoke != null || Platform.isAndroid;
+  static bool get supported =>
+      debugInvoke != null || Platform.isAndroid || Platform.isIOS;
 
   /// 取一次；拿不到（通道不存在 / Python 侧失败 / 非 2xx）回 null。
   /// 注意：非 2xx 也回 null——调用方已经在处理「上游 403」，这里只负责

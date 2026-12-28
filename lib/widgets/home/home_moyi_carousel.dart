@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import '../../models/media_item.dart';
+import '../../services/desktop_platform.dart' show nativeVideoSurface;
 import '../../services/film_strip_preview_preferences.dart';
 import '../../services/app_log.dart';
 import '../../services/native_player.dart';
@@ -584,7 +585,7 @@ class _MoyiHeroCarouselState extends State<MoyiHeroCarousel>
                             child: SizedBox(
                               width: 320,
                               height: 180,
-                              child: Texture(textureId: _player!.textureId!),
+                              child: nativeVideoSurface(_player!.textureId!),
                             ),
                           ),
                         ),

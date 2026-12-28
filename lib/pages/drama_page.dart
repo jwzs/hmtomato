@@ -4970,17 +4970,14 @@ class _InlineVideoLayer extends StatelessWidget {
                     rect: layout.video,
                     child: RotatedBox(
                       quarterTurns: playback.rotation.value,
-                      child: isWindowsDesktop
-                          ? DesktopPlatform.instance.videoSurface(
-                              textureId,
-                              key: ValueKey('drama_inline_${item.id}'),
-                            )
-                          : Texture(
-                              key: ValueKey(
+                      child: nativeVideoSurface(
+                        textureId,
+                        key: usesInProcessVideoSurface
+                            ? ValueKey('drama_inline_${item.id}')
+                            : ValueKey(
                                 'drama_inline_texture_${item.kind}_${item.id}',
                               ),
-                              textureId: textureId,
-                            ),
+                      ),
                     ),
                   ),
                 // A first-frame event may beat the size event. Never expose a

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../services/desktop_platform.dart' show nativeVideoSurface;
 import '../services/native_player.dart';
 
 /// 直播画面层（内嵌页与全屏页共用）：完整显示保比例留黑边，
@@ -30,7 +31,7 @@ class LiveVideoSurface extends StatelessWidget {
     final aspect = player.displayAspectRatio;
     final video = RotatedBox(
       quarterTurns: player.videoRotationCorrection ~/ 90,
-      child: Texture(key: textureKey, textureId: texture),
+      child: nativeVideoSurface(texture, key: textureKey),
     );
     if (!fill || aspect <= 0) {
       return Center(

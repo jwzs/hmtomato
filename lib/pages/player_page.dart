@@ -3462,15 +3462,10 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
             // 会改画面宽高、要 chrome 重新排矩形，见 _setUserRotation。
             quarterTurns:
                 (_player!.videoRotationCorrection + _userRotation) ~/ 90 % 4,
-            child: isWindowsDesktop
-                ? DesktopPlatform.instance.videoSurface(
-                    texture,
-                    key: const ValueKey('player-texture'),
-                  )
-                : Texture(
-                    key: const ValueKey('player-texture'),
-                    textureId: texture,
-                  ),
+            child: nativeVideoSurface(
+              texture,
+              key: const ValueKey('player-texture'),
+            ),
           ),
         if (_error != null)
           PlayerErrorFeedback(

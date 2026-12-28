@@ -1,10 +1,17 @@
 name: iOS IPA (unsigned)
 
-# First iOS build for this repo (round 43): produces an UNSIGNED .ipa that
-# the user side-loads with their own signing tool (AltStore / TrollStore /
-# a paid certificate). No Apple developer secrets are used or needed.
+# The runner architecture is independent of the arm64 iPhone target.
 on:
   workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: 'Build host (Intel avoids the macOS arm64 queue)'
+        type: choice
+        default: macos-26-intel
+        options:
+          - macos-26-intel
+          - xcode-27
+          - macos-26
 
 permissions:
   contents: read
@@ -19,10 +26,16 @@ env:
 
 jobs:
   ipa:
-    runs-on: macos-15
+    runs-on: ${{ inputs.macos_runner || 'macos-26-intel' }}
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Show host and device SDK
+        run: |
+          uname -m
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
 
       - name: Install the pinned Rust toolchain
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -40,17 +53,59 @@ jobs:
       - name: Build the Rust core static library (device arm64)
         run: bash scripts/build_rust_ios.sh
 
-      - name: Resolve Dart package dependencies
-        run: flutter pub get --enforce-lockfile
+      - name: Build the QuickJS static library (device arm64)
+        run: bash scripts/build_quickjs_ios.sh
+
+      - name: Prepare the embedded CPython runtime (device arm64)
+        run: bash scripts/prepare_ios_python.sh
+
+      - name: Resolve Dart and CocoaPods dependencies
+        run: |
+          flutter config --no-enable-swift-package-manager
+          flutter precache --ios
+          flutter pub get --enforce-lockfile
+          (cd ios && pod install)
 
       - name: Build the iOS app without code signing
-        run: flutter build ios --release --no-codesign
+        run: flutter build ios --release --no-codesign --no-pub
+
+      - name: Embed Python runtime into Runner.app
+        run: |
+          set -euo pipefail
+          APP=build/ios/iphoneos/Runner.app
+          mkdir -p "$APP/Frameworks"
+          for fw in ios/Frameworks/iphoneos/*.framework; do
+            [ -d "$fw" ] || continue
+            fw_name="$(basename "$fw")"
+            rm -rf "$APP/Frameworks/$fw_name"
+            cp -R "$fw" "$APP/Frameworks/$fw_name"
+          done
+          rm -rf "$APP/PythonRuntime"
+          cp -R ios/Runner/PythonRuntime "$APP/PythonRuntime"
 
       - name: Verify the built app bundle
         run: |
+          set -euo pipefail
+          fail() { echo "::error::$*" >&2; exit 1; }
           APP=build/ios/iphoneos/Runner.app
-          test -d "$APP"
           PLIST="$APP/Info.plist"
+          test -s "$PLIST" || fail "Missing $PLIST"
+          platform="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$PLIST")" || fail "Cannot read supported platform from $PLIST"
+          test "$platform" = iPhoneOS || fail "Expected iPhoneOS, got $platform"
+          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$PLIST")" || fail "Missing CFBundleExecutable in $PLIST"
+          for binary in "$executable" Frameworks/App.framework/App Frameworks/Flutter.framework/Flutter Frameworks/Python.framework/Python; do
+            test -s "$APP/$binary" || fail "Missing or empty $APP/$binary"
+            # -verify_arch consumes all following arguments as architecture names.
+            xcrun lipo "$APP/$binary" -verify_arch arm64 || fail "Cannot verify arm64 in $APP/$binary"
+          done
+          test -s "$APP/PythonRuntime/host/py_spider_host.py" || fail "Missing py_spider_host.py in Runner.app"
+          test -s "$APP/PythonRuntime/host/ios_py_shims.py" || fail "Missing ios_py_shims.py in Runner.app"
+          test -d "$APP/PythonRuntime/site-packages/requests" || fail "Missing requests package in Runner.app"
+          xcrun nm -gU "$APP/$executable" | grep -q "_fq_desktop_media_open" || fail "Missing _fq_desktop_media_open symbol in $executable"
+          xcrun nm -gU "$APP/$executable" | grep -q "_huoyi_qjs_eval" || fail "Missing _huoyi_qjs_eval symbol in $executable"
+          # Ensure no loose .so binaries remain outside Frameworks/
+          loose_so="$(find "$APP/PythonRuntime" -name '*.so' -o -name '*.dylib' | head -n 5 || true)"
+          test -z "$loose_so" || fail "Found loose native libraries in PythonRuntime: $loose_so"
           echo "bundle id : $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PLIST")"
           echo "version   : $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST") ($( /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST"))"
           echo "min iOS   : $(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$PLIST")"
@@ -64,11 +119,13 @@ jobs:
           mkdir Payload
           cp -R build/ios/iphoneos/Runner.app Payload/
           zip -qry "HuoyiJuhe-${VER}-unsigned.ipa" Payload
+          unzip -tq "HuoyiJuhe-${VER}-unsigned.ipa"
+          shasum -a 256 "HuoyiJuhe-${VER}-unsigned.ipa"
           ls -lh "HuoyiJuhe-${VER}-unsigned.ipa"
           echo "IPA_NAME=HuoyiJuhe-${VER}-unsigned.ipa" >> "$GITHUB_ENV"
 
       - name: Upload the unsigned IPA
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: ios-ipa-unsigned-${{ github.sha }}
           path: ${{ env.IPA_NAME }}

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import '../actress/whos_crawl_launcher.dart';
 
@@ -53,7 +54,7 @@ List<SourceEntry> videoPagePlayableSites(List<SourceEntry> entries) {
     for (final entry in entries)
       if ((entry.kind == SourceKind.customMaccms ||
               entry.kind == SourceKind.pyImport ||
-              entry.kind == SourceKind.jarImport ||
+              (!Platform.isIOS && entry.kind == SourceKind.jarImport) ||
               entry.kind == SourceKind.jsImport ||
               entry.kind == SourceKind.xbpqImport ||
               entry.kind == SourceKind.idjPlugin ||
@@ -79,6 +80,7 @@ List<SourceEntry> videoPagePlayableSites(List<SourceEntry> entries) {
 /// 午夜页视频站列表：jar 内置批的视频站（已启用），
 /// 音频听书站不在此列。
 List<SourceEntry> midnightJarVideoSites(List<SourceEntry> entries) {
+  if (Platform.isIOS) return const [];
   return [
     for (final entry in entries)
       if (isMidnightJarBuiltin(entry) && entry.enabled) entry,

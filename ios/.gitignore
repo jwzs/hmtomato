@@ -37,8 +37,9 @@ Runner/GeneratedPluginRegistrant.*
 !default.pbxuser
 !default.perspectivev3
 
-# Rust 核心静态库由 scripts/build_rust_ios.sh 生成，不入库
+# Rust / QuickJS 静态库与嵌入式 Python 运行时由构建脚本生成，不入库
 Frameworks/*.a
 Frameworks/*.xcframework
 Frameworks/iphoneos/
 Frameworks/iphonesimulator/
+Runner/PythonRuntime/

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../models/media_item.dart';
+import '../../services/desktop_platform.dart' show nativeVideoSurface;
 import '../../services/episode_source_cache.dart';
 import '../../services/inline_video_playback.dart';
 import '../../services/library_store.dart';
@@ -825,9 +826,9 @@ class FilmInlinePlayerState extends State<FilmInlinePlayer>
         aspectRatio: aspect,
         child: RotatedBox(
           quarterTurns: turns,
-          child: Texture(
+          child: nativeVideoSurface(
+            textureId,
             key: const ValueKey('film-inline-texture'),
-            textureId: textureId,
             filterQuality: FilterQuality.medium,
           ),
         ),

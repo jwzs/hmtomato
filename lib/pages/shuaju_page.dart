@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/media_item.dart';
+import '../services/desktop_platform.dart' show nativeVideoSurface;
 import '../services/inline_video_playback.dart';
 import '../services/library_store.dart' show ReaderStore;
 import '../services/native_player.dart';
@@ -451,9 +452,9 @@ class ShuajuPageState extends State<ShuajuPage> {
         aspectRatio: aspect,
         child: RotatedBox(
           quarterTurns: turns,
-          child: Texture(
+          child: nativeVideoSurface(
+            textureId,
             key: const ValueKey('shuaju-texture'),
-            textureId: textureId,
             filterQuality: FilterQuality.medium,
           ),
         ),
